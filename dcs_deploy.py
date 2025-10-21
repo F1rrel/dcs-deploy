@@ -10,8 +10,9 @@ import time
 from urllib.parse import urlparse
 import sys as _sys
 
-dcs_deploy_version = "3.0.0"
+dcs_deploy_version = "3.0.1"
 
+IDENTIFIER_REMOVE_LIST = ["--regen", "--force", ("--usb_instance", 2), ("-i", 2)]
 
 # example: retcode = cmd_exec("sudo tar xpf %s --directory %s" % (self.rootfs_file_path, self.rootfs_extract_dir))
 def cmd_exec(command_line:str, print_command = False) -> int:
@@ -135,15 +136,22 @@ class ProcessingStatus:
         return self.status["identifier"]
     
     def _remove_identifier(self, identifier, remove_list):
-        #print("input from removing identifier:", identifier)
+        # print("input from removing identifier:", identifier)
         if remove_list == []:
             return identifier
         # remove not matching identifiers
         cleaned_identifier = identifier[:] # copy identifiers into new list
         for remove in remove_list:
-            if remove in cleaned_identifier:
-                cleaned_identifier.remove(remove)
-        #print("output from removing identifier:", cleaned_identifier)
+            if type(remove) is tuple and len(remove) == 2:
+                try:
+                    idx = cleaned_identifier.index(remove[0])
+                    del cleaned_identifier[idx:idx + remove[1]]
+                except ValueError:
+                    pass
+            else:
+                if remove in cleaned_identifier:
+                    cleaned_identifier.remove(remove)
+        # print("output from removing identifier:", cleaned_identifier)
         return cleaned_identifier
 
 
@@ -208,7 +216,7 @@ class DcsDeploy:
         self.sanitize_args()
         self.selected_config_name = None
         self.load_db()
-        self.local_overlay_dir = os.path.join('.', 'local', 'overlays')
+        self.local_overlay_dir = os.path.join(os.path.dirname(__file__), 'local', 'overlays')
         if self.args.command != 'list':
             self.load_selected_config()
             self.init_filesystem()
@@ -248,6 +256,9 @@ class DcsDeploy:
 
         rootfs_help = 'Path to customized root filesystem. Keep in mind that this needs to be a valid tbz2 archive.' 
         subparser.add_argument('--rootfs', help=rootfs_help)
+
+        usb_instance = 'USB interface to use for flashing (eg: 3-14.4). If not specified, the first available USB interface will be used.'
+        subparser.add_argument('-i', '--usb_instance', help=usb_instance)
 
     def create_parser(self):
         """
@@ -296,7 +307,7 @@ class DcsDeploy:
         if self.args.command is None:
             print("No command specified!")
             self.parser.print_usage()
-            quit()
+            quit(1)
 
     def load_db(self):
         """ 
@@ -304,7 +315,8 @@ class DcsDeploy:
         Warning! currently it is local file!
         """
         try:
-            db_file = open('local/config_db.json')
+            config_db_path = os.path.join(os.path.dirname(__file__), 'local', 'config_db.json')
+            db_file = open(config_db_path)
         except Exception as e:
             print("could not open local/config_db.json!" + str(e))
             print("exitting!")
@@ -546,7 +558,7 @@ class DcsDeploy:
         
 
     def prepare_sources_production(self):
-        if self.prepare_status.get_status() == True and self.prepare_status.is_identifier_same_as_prev(["--regen", "--force"]):
+        if self.prepare_status.get_status() == True and self.prepare_status.is_identifier_same_as_prev(IDENTIFIER_REMOVE_LIST):
             print("Binaries already prepared!. Skipping!")
             return 0
         else:
@@ -625,81 +637,114 @@ class DcsDeploy:
 
     def list_local_overlays(self):
         print("overlay dir:", self.local_overlay_dir)
-        if hasattr(self,"config") and "local_overlays" in self.config:
-            print("Selecting ovelays list from configuration['local_overlays']")
+
+        if hasattr(self, "config") and "local_overlays" in self.config:
+            print("Selecting overlays list from configuration['local_overlays']")
             all_overlays_list = self.config["local_overlays"]
         else:
-            print("Selecting ovelays list from local/overlays directory")
+            print("Selecting overlays list from local/overlays directory")
             all_overlays_list = os.listdir(self.local_overlay_dir)
+
         print("all_overlays_list: " + str(all_overlays_list))
 
-        # Check if all path exists  if not quite with error
-        for overlay in all_overlays_list:
-            if not os.path.exists(os.path.join(self.local_overlay_dir, overlay)):
-                print(f"Overlay {overlay} does not exist! Quitting!")
-                quit()
+        dirs = []
+        files = []
+
+        for item in all_overlays_list:
+            if isinstance(item, dict):
+                overlay_name = next(iter(item))
+            else:
+                overlay_name = item
+
+            overlay_path = os.path.join(self.local_overlay_dir, overlay_name)
+
+            if not os.path.exists(overlay_path):
+                print(f"Overlay {overlay_name} does not exist! Quitting!")
+                quit(1)
+
+            if os.path.isdir(overlay_path):
+                dirs.append(item)
+            elif os.path.isfile(overlay_path):
+                files.append(item)
 
         overlays = {
-            "dirs": [x for x in all_overlays_list if os.path.isdir(os.path.join(self.local_overlay_dir, x))],
-            "files": [x for x in all_overlays_list if os.path.isfile(os.path.join(self.local_overlay_dir, x))],
+            "dirs": dirs,
+            "files": files,
         }
+
         print("overlays:" + str(overlays))
         return overlays
-    
-    def install_overlays(self, is_last_install_step = False ):
+
+    def install_overlays(self, is_last_install_step=False):
         overlays = self.list_local_overlays()
-        i = 0
-        cnt = len(overlays["dirs"])
-        for overlay in overlays["dirs"]:
-            i = i + 1
+
+        dirs = overlays["dirs"]
+        cnt = len(dirs)
+        for i, overlay_entry in enumerate(dirs, start=1):
+            if isinstance(overlay_entry, dict):
+                overlay, args = next(iter(overlay_entry.items()))
+            else:
+                overlay = overlay_entry
+                args = {}
+
             print(f"[{i}/{cnt}] installing overlay {overlay}")
             self.prepare_status.set_processing_step("install_local_overlay@" + overlay)
-            ret = self.install_overlay_dir(overlay)
-            self.prepare_status.set_status(ret, last_step = ((i == cnt) and is_last_install_step))
-            with_error="."
-            if ret:
-                with_error = " with error!"    
-                print(f"installing overlay {overlay} finished{with_error} ret:({ret})")
-                quit()
+            ret = self.install_overlay_dir(overlay, args)
+            self.prepare_status.set_status(ret, last_step=((i == cnt) and is_last_install_step))
+
+            with_error = "." if not ret else " with error!"
             print(f"installing overlay {overlay} finished{with_error} ret:({ret})")
+
             if ret:
                 exit(10)
-        
-        cnt = len(overlays["files"])
-        i = 0
-        for overlay in overlays["files"]:
-            i = i + 1
+
+        files = overlays["files"]
+        cnt = len(files)
+        for i, overlay_entry in enumerate(files, start=1):
+            if isinstance(overlay_entry, dict):
+                overlay, args = next(iter(overlay_entry.items()))
+            else:
+                overlay = overlay_entry
+                args = {}
+
             print(f"[{i}/{cnt}] installing overlay {overlay}")
             self.prepare_status.set_processing_step("install_local_overlay@" + overlay)
-            ret = self.install_overlay_file(overlay)
-            self.prepare_status.set_status(ret, last_step = ((i == cnt) and is_last_install_step))
-            with_error="."
-            if ret:
-                with_error = " with error!"    
-                print(f"installing overlay {overlay} finished{with_error} ret:({ret})")
-                quit()
+            ret = self.install_overlay_file(overlay, args)
+            self.prepare_status.set_status(ret, last_step=((i == cnt) and is_last_install_step))
+
+            with_error = "." if not ret else " with error!"
             print(f"installing overlay {overlay} finished{with_error} ret:({ret})")
             if ret:
                 exit(11)
 
-    def install_overlay_file(self, overlay_name):
+    def install_overlay_file(self, overlay_name, custom_args=None):
+        if custom_args is None:
+            custom_args = {}
+
         overlay_script_name = os.path.join(self.local_overlay_dir, overlay_name)
-        # Construct the command with arguments
+
+        custom_args_str = " ".join(f"{k}={v}" for k, v in custom_args.items())
+
         cmd = (
             f"sudo {overlay_script_name} {self.rootfs_extract_dir} "
             f"{self.args.target_device} {self.args.jetpack} {self.args.hwrev} {self.args.board_expansion} "
-            f"{self.args.storage} {self.args.rootfs_type}"
+            f"{self.args.storage} {self.args.rootfs_type} {custom_args_str}"
         )
         ret = cmd_exec(cmd, print_command=True)
         return ret
+    
+    def install_overlay_dir(self, overlay_name, custom_args=None):
+        if custom_args is None:
+            custom_args = {}
 
-    def install_overlay_dir(self, overlay_name):
         overlay_script_name = os.path.join(self.local_overlay_dir, overlay_name, "apply_" + overlay_name + ".sh")
-            # Construct the command with arguments
+
+        custom_args_str = " ".join(f"{k}={v}" for k, v in custom_args.items())
+
         cmd = (
             f"sudo {overlay_script_name} {self.rootfs_extract_dir} "
             f"{self.args.target_device} {self.args.jetpack} {self.args.hwrev} {self.args.board_expansion} "
-            f"{self.args.storage} {self.args.rootfs_type}"
+            f"{self.args.storage} {self.args.rootfs_type} {custom_args_str}"
         )
         ret = cmd_exec(cmd, print_command=True)
         return ret
@@ -819,10 +864,14 @@ class DcsDeploy:
         if self.config['device'] in ['orin_nx', 'orin_nx_super', 'orin_nx_super_maxn', 'orin_nx_8gb', 'orin_nx_8gb_super', 'orin_nx_8gb_super_maxn', 'orin_nano_8gb', 'orin_nano_8gb_super', 'orin_nano_4gb', 'orin_nano_4gb_super']:
             self.rootdev = "external" #specify "internal" - boot from  on-board device (eMMC/SDCARD), "external" - boot from external device. For more see flash.sh examples
 
+        if self.args.usb_instance is not None:
+            # set USB interface to use for flashing
+            self.orin_options += f" --usb-instance {self.args.usb_instance}"
+
     def generate_images(self):
         self.prepare_status.change_group("images")
         # check commandline parameter if they are same as previous and images are already generated skip generation
-        if self.prepare_status.is_identifier_same_as_prev(["--regen", "--force"]) and self.prepare_status.get_status() == True:
+        if self.prepare_status.is_identifier_same_as_prev(IDENTIFIER_REMOVE_LIST) and self.prepare_status.get_status() == True:
             print("Images already generated! Skipping generating images!")
             return 0
 
@@ -894,19 +943,19 @@ class DcsDeploy:
         self.download_resources()
         self.prepare_sources_production()
         self.flash()
-        quit() 
+        quit(0) 
 
     def run(self):
         if self.args.command == 'list':
             if self.args.local_overlays == True:
                 self.list_local_overlays()
-                quit()
+                quit(0)
             self.list_all_versions()
-            quit()
+            quit(0)
 
         if self.args.command == 'flash':
             self.airvolute_flash()
-            quit()
+            quit(0)
 
 
 if __name__ == "__main__":

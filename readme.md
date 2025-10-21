@@ -97,6 +97,9 @@ Then you can copy `rootfs_merged.tar.bz2` to your host pc and use point to it wi
 ## Flashing to specific UUID, multiple nvme drives
 If you want to use multiple nvme drives, this is not an issue. Just make sure **you plug out secondary NVME during flashing process.** After the flashing is successful, you can plug in the secondary NVME. The device will then always boot from the primary NVME (the one that was plugged in during the flashing process).
 
+## Flashing to specific usb-instance
+When multiple devices are connected and are in recovery mode, parameter `--usb_instance` allows to specify which one should be flashed. [How to find usb-instance.](https://docs.nvidia.com/jetson/archives/r35.4.1/DeveloperGuide/text/SD/FlashingSupport.html#how-to-find-usb-instance)
+
 ## Effectiveness
 Keep in mind, that we tried to make this tool as much effective as possible. So, following rules apply:
 - When flashing process is ran with the same parameters, the script will not re-generate the images and will not extract downloaded resources again. This is generally ok, but keep in mind that if you alter any files in flash config folder, these changes won't transfer into the next flashing process. If you want to alter anything in the rootfs, you need to alter these files in the rootfs archive and then save it under different name in your PC.
@@ -170,6 +173,17 @@ The `local_overlays` example:
 ```
 
 Third party overlays can be created and can be added to the `local/overlays` directory and added to the `config_db.json`. This is the easiest way to add new features to the device without the need to create a new rootfs. This is especially useful for the development of new features or for the testing of new features.
+
+##### Arguments
+The overlays are called with the same positional arguments as the `dcs_deploy` script. Additionally, user can pass custom named arguments to the local overlay. To pass the custom arguments you need to adhere to this syntax and update the `config_db.json` file like this:
+
+```     
+"local_overlays": [{"custom_arguments_showcase.sh": {"custom_arg1": "value1", "custom_arg2": "value2"}},  "dcs_first_boot", "hardware_support_layer", "save_version.sh"],
+```
+
+To try this out you can add ` [{"custom_arguments_showcase.sh": {"custom_arg1": "value1", "custom_arg2": "value2"}}` to the `local_overlays` list in the `config_db.json` file to some configuration. The `custom_arguments_showcase.sh` will print out all the arguments passed to it in local overlay install phase.
+
+
 
 #### Local overlays by Airvolute
 - `dcs_first_boot` - sets some basic settings on the device, regenerate SSH keys, enable services from `hardware_support_layer`. This service is run only once, at the first boot of the device.
