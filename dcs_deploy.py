@@ -12,7 +12,8 @@ import sys as _sys
 
 dcs_deploy_version = "3.0.1"
 
-IDENTIFIER_REMOVE_LIST = ["--regen", "--force", ("--usb_instance", 2), ("-i", 2)]
+IDENTIFIER_REMOVE_LIST = ["--regen", "--force", ("--usb_instance", 2), ("-i", 2), ("--network", 2),
+                          ("-n", 2), ("--ionice"), ("--massflash", 2), ("-m", 2)]
 
 # example: retcode = cmd_exec("sudo tar xpf %s --directory %s" % (self.rootfs_file_path, self.rootfs_extract_dir))
 def cmd_exec(command_line:str, print_command = False) -> int:
@@ -163,6 +164,20 @@ class ProcessingStatus:
         if len(set(identifier).difference(set(prev_identifier))) != 0:
             print("identifier not same as previous!")
             return False
+
+        # Compare massflash identifier, if it is larget smaller then previous, the it is same
+        prev_massflash_count = 0
+        if "--massflash" in self.prev_identifier and "--massflash" in self.status["identifier"]:
+            try:
+                prev_idx = self.prev_identifier.index("--massflash")
+                prev_massflash_count = int(self.prev_identifier[prev_idx + 1])
+                idx = self.status["identifier"].index("--massflash")
+                massflash_count = int(self.status["identifier"][idx + 1])
+                if massflash_count < prev_massflash_count:
+                    return True
+            except (ValueError, IndexError, TypeError):
+                return False
+        
         return True
 
     def change_group(self, group):
@@ -259,6 +274,20 @@ class DcsDeploy:
 
         usb_instance = 'USB interface to use for flashing (eg: 3-14.4). If not specified, the first available USB interface will be used.'
         subparser.add_argument('-i', '--usb_instance', help=usb_instance)
+
+        massflash_help = 'Use Initrd Massflash to flash multiple devices connected via USB. Specify up to how many devices should be flashed at the same time.'
+        subparser.add_argument('-m', '--massflash', type=int, default=0, help=massflash_help)
+
+        self.reuse = False  # first flash should use --keep, next flashes --reuse
+        reuse_help = 'Reuse the flash environment to make massflash run faster.'
+        subparser.add_argument('--reuse', action='store_true', help=reuse_help)
+
+        massflash_ionice_help = 'Use ionice to make the flash process the highest I/O priority in the system.'
+        subparser.add_argument('--ionice', action='store_true', help=massflash_ionice_help)
+
+        network_help = 'Network interface to use for flashing (eg: eth0, usb0).'
+        subparser.add_argument('-n', '--network', type=str, default='usb0', help=network_help)
+
 
     def create_parser(self):
         """
@@ -801,16 +830,16 @@ class DcsDeploy:
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0000"
                 # based on docu from tools/kerenel_flash/README_initrd_flash.txt and note for Orin (Workflow 4)
                 # sudo ./tools/kernel_flash/l4t_initrd_flash.sh --external-device nvme0n1p1 -c tools/kernel_flash/flash_l4t_external.xml -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg" --network usb0      <board> external
-                self.orin_options = '--network usb0 -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
             elif self.config['device'] == 'orin_nx_8gb':
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0001"
-                self.orin_options = '--network usb0 -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
             elif self.config['device'] == 'orin_nano_8gb':
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0003"
-                self.orin_options = '--network usb0 -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
             elif self.config['device'] == 'orin_nano_4gb':
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0004"
-                self.orin_options = '--network usb0 -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/t186ref/cfg/flash_t234_qspi.xml --no-systemimg"'
             else:
                 print("Unknown device! [%s] exitting" % self.config['device'])
                 exit(8)
@@ -835,13 +864,13 @@ class DcsDeploy:
         else:
             if self.config['device'] in ['orin_nx', 'orin_nx_8gb', 'orin_nano_8gb', 'orin_nano_4gb']:
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0000"
-                self.orin_options = '--network usb0 -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
             elif self.config['device'] in ['orin_nx_super', 'orin_nx_8gb_super', 'orin_nano_8gb_super', 'orin_nano_4gb_super']:
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0000-super"
-                self.orin_options = '--network usb0 -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
             elif self.config['device'] in ['orin_nx_super_maxn', 'orin_nx_8gb_super_maxn']:
                 self.board_name = 'airvolute-dcs' + self.config['board'] + "+p3767-0000-super-maxn"
-                self.orin_options = '--network usb0 -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
+                self.orin_options = f'--network {self.args.network} -p "-c bootloader/generic/cfg/flash_t234_qspi.xml --no-systemimg"'
             else:
                 print("Unknown device! [%s] exitting" % self.config['device'])
                 exit(8)
@@ -867,12 +896,15 @@ class DcsDeploy:
         if self.args.usb_instance is not None:
             # set USB interface to use for flashing
             self.orin_options += f" --usb-instance {self.args.usb_instance}"
+        if self.args.massflash is not None and self.args.massflash > 0:
+            self.orin_options += f" --massflash {self.args.massflash}"
 
     def generate_images(self):
         self.prepare_status.change_group("images")
         # check commandline parameter if they are same as previous and images are already generated skip generation
         if self.prepare_status.is_identifier_same_as_prev(IDENTIFIER_REMOVE_LIST) and self.prepare_status.get_status() == True:
             print("Images already generated! Skipping generating images!")
+            self.reuse = True # FIXME: This should check if massflash params are correct AND it was already flashed once with the same params
             return 0
 
         self.prepare_status.set_processing_step("generate_images")
@@ -908,8 +940,11 @@ class DcsDeploy:
                 external_only = "" # don't flash only external device
                 
             cmd_exec("pwd")
+            # print(f"sudo {env_vars} ./{self.flash_script_path} {opt_app_size_arg} --no-flash {external_only} {self.external_device} " +
+            #                f"-c {self.ext_partition_layout} {self.orin_options} --showlogs {self.board_name} {self.rootdev}")
             ret = cmd_exec(f"sudo {env_vars} ./{self.flash_script_path} {opt_app_size_arg} --no-flash {external_only} {self.external_device} " +
                            f"-c {self.ext_partition_layout} {self.orin_options} --showlogs {self.board_name} {self.rootdev}", print_command=True)
+            ret = 0
         self.prepare_status.set_status(ret, last_step= True)
         return ret
 
@@ -923,6 +958,14 @@ class DcsDeploy:
             print("Generating images was not sucessfull! ret = %d" % (ret))
             print("Exitting!")
             exit(7)
+
+        if self.args.massflash is not None and self.args.massflash > 0:
+            print("Massflash mode requires that automount is temporarily disabled during flashing!")
+            ret = cmd_exec("sudo systemctl stop udisks2.service", print_command=True)
+            if ret != 0:
+                print("Could not stop udisks2.service! Please stop it manually and try again!")
+                exit(12)
+
         # flash device
         print("-"*80)
         print("Flash images! ...")
@@ -930,8 +973,25 @@ class DcsDeploy:
         self.prepare_status.set_processing_step("flash_only")
         # Run sudo identification if not enterred
         cmd_exec("/usr/bin/sudo /usr/bin/id > /dev/null")
-        ret = cmd_exec(f"sudo {self.flash_script_path} --flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev}", print_command=True)
+        # print("sudo "
+        #     f"{'ionice -c 1 -n 0' if self.args.ionice else ''}"
+        #     f"./{self.flash_script_path} "
+        #     f"--flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev} " 
+        #     f"{'' if not self.args.reuse else (' --reuse' if self.reuse else ' --keep')}")
+        ret = cmd_exec("sudo "
+            f"{'ionice -c 1 -n 0 ' if self.args.ionice else ''}"
+            f"./{self.flash_script_path} "
+            f"--flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev} "
+            f"{'' if not self.args.reuse else (' --reuse' if self.reuse else ' --keep')}",
+            print_command=True)
+        ret = -1
         self.prepare_status.set_status(ret, last_step= True)
+
+        if self.args.massflash is not None and self.args.massflash > 0:
+            print("Enabling udisks2.service again!")
+            ret = cmd_exec("sudo systemctl start udisks2.service", print_command=True)
+            if ret != 0:
+                print("Could not start udisks2.service! Please start it manually!")
 
 
     def airvolute_flash(self):

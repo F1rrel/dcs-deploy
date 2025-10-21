@@ -8,7 +8,7 @@
 ### APT
 
 ```  
-sudo apt install qemu-user-static sshpass abootimg lbzip2 jq coreutils findutils
+sudo apt install qemu-user-static sshpass abootimg lbzip2 jq coreutils findutils libxml2-utils simg2img network-manager  device-tree-compiler
 ```    
 ### Python
 ```
