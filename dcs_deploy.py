@@ -973,18 +973,12 @@ class DcsDeploy:
         self.prepare_status.set_processing_step("flash_only")
         # Run sudo identification if not enterred
         cmd_exec("/usr/bin/sudo /usr/bin/id > /dev/null")
-        # print("sudo "
-        #     f"{'ionice -c 1 -n 0' if self.args.ionice else ''}"
-        #     f"./{self.flash_script_path} "
-        #     f"--flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev} " 
-        #     f"{'' if not self.args.reuse else (' --reuse' if self.reuse else ' --keep')}")
-        ret = cmd_exec("sudo "
-            f"{'ionice -c 1 -n 0 ' if self.args.ionice else ''}"
-            f"./{self.flash_script_path} "
-            f"--flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev} "
-            f"{'' if not self.args.reuse else (' --reuse' if self.reuse else ' --keep')}",
-            print_command=True)
-        ret = -1
+        cmd = "sudo " \
+            f"{'ionice -c 1 -n 0 ' if self.args.ionice else ''}" \
+            f"./{self.flash_script_path} " \
+            f"--flash-only {self.external_device} {self.orin_options} {self.board_name} {self.rootdev} " \
+            f"{'' if not self.args.reuse else (' --reuse' if self.reuse else ' --keep')}"
+        ret = cmd_exec(cmd, print_command=True)
         self.prepare_status.set_status(ret, last_step= True)
 
         if self.args.massflash is not None and self.args.massflash > 0:
@@ -993,6 +987,7 @@ class DcsDeploy:
             if ret != 0:
                 print("Could not start udisks2.service! Please start it manually!")
 
+        return ret
 
     def airvolute_flash(self):
         if self.match_selected_config() == None:
@@ -1002,8 +997,8 @@ class DcsDeploy:
 
         self.download_resources()
         self.prepare_sources_production()
-        self.flash()
-        quit(0) 
+        ret = self.flash()
+        quit(ret)
 
     def run(self):
         if self.args.command == 'list':
